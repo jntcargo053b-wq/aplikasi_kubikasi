@@ -11,6 +11,7 @@ import '../services/photo_storage_service.dart';
 import '../services/shipment_draft.dart';
 import '../services/storage_service.dart';
 import '../widgets/barang_form_sheet.dart';
+import '../widgets/bulk_items_sheet.dart';
 import 'barcode_scanner_screen.dart';
 
 Future<Pengiriman?> showPengirimanFormSheet(
@@ -672,6 +673,24 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
         _draftChanged();
         _kecamatanError = null;
       });
+    }
+  }
+
+  Future<void> _addBatch() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _busy = true);
+    try {
+      final added = await showBulkItemsSheet(context, _barang.length);
+      if (!mounted || added == null || added.isEmpty) return;
+      setState(() {
+        _missingOnly = false;
+        _barang.addAll(added);
+        _barangError = null;
+      });
+      _draftChanged();
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1372,6 +1391,11 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
                           ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _addBatch,
+                          icon: const Icon(Icons.playlist_add, size: 20),
+                          label: const Text('Input massal'),
                         ),
                         if (_savedBarangTemplates.isNotEmpty)
                           OutlinedButton.icon(
