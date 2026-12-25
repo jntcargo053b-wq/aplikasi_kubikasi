@@ -9,6 +9,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import '../models/barang_item.dart';
 import '../models/pengiriman.dart';
 import '../models/report_settings.dart';
 
@@ -88,6 +89,9 @@ class ExportService {
     if (value == value.roundToDouble()) return value.toInt().toString();
     return value.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
   }
+
+  String _dimensions(BarangItem item) =>
+      '${_fmtNum(item.panjang)} × ${_fmtNum(item.lebar)} × ${_fmtNum(item.tinggi)}';
 
   String _sanitize(String value) {
     final cleaned = value.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
@@ -211,7 +215,12 @@ class ExportService {
             pw.SizedBox(height: 5),
             pw.Text('Dokumentasi $number', style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 2),
-            pw.Text(photo.itemName, style: const pw.TextStyle(fontSize: 8)),
+            pw.Text(photo.item.nama, style: const pw.TextStyle(fontSize: 8)),
+            pw.SizedBox(height: 3),
+            pw.Text(
+              'P × L × T: ${_dimensions(photo.item)} cm    |    Jumlah: ${photo.item.jumlah} pcs',
+              style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+            ),
           ],
         ),
       );
@@ -600,7 +609,7 @@ class ExportService {
         if (encoded.isEmpty) continue;
         result.add(_PhotoData(
           image: pw.MemoryImage(encoded),
-          itemName: item.nama,
+          item: item,
         ));
       } catch (_) {}
     }
@@ -650,8 +659,8 @@ class _PhotoProfile {
 
 class _PhotoData {
   final pw.MemoryImage image;
-  final String itemName;
-  const _PhotoData({required this.image, required this.itemName});
+  final BarangItem item;
+  const _PhotoData({required this.image, required this.item});
 }
 
 class _LoadedPhotos {
