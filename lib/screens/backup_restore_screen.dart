@@ -59,13 +59,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   Future<void> _restore() async {
     if (_busy) return;
 
-    // Guard the system picker too: some Android devices can throw before a
-    // file is returned. Keep that failure visible instead of silently failing.
+    // Android may not know a MIME type for .ncbak. A custom filter then
+    // fails before the picker opens. Check the selection and contents here.
     setState(() => _busy = true);
     try {
       final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['ncbak'],
+        type: FileType.any,
         allowMultiple: false,
         withData: false,
       );
@@ -75,7 +74,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         return;
       }
 
-      final path = picked.files.single.path;
+      final selected = picked.files.single;
+      if (!selected.name.toLowerCase().endsWith('.ncbak')) {
+        _message('Pilih file backup Nextcube berakhiran .ncbak.', error: true);
+        return;
+      }
+      final path = selected.path;
       if (path == null || path.trim().isEmpty) {
         _message(
           'File tidak dapat diakses. Simpan backup ke penyimpanan perangkat, lalu pilih kembali.',
@@ -84,7 +88,13 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         return;
       }
 
-      final backup = await _backupService.readBackup(File(path));
+      final file = File(path);
+      if (await file.length() == 0) {
+        if (!mounted) return;
+        _message('File backup kosong. Unduh ulang dari sumber aslinya.', error: true);
+        return;
+      }
+      final backup = await _backupService.readBackup(file);
       if (!mounted) return;
       final mode = await _chooseRestoreMode(backup);
       if (mode == null || !mounted) return;
