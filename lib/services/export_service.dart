@@ -216,7 +216,7 @@ class ExportService {
         ),
       );
 
-  pw.Widget _photoSection({
+  List<pw.Widget> _photoSection({
     required List<_PhotoData> photos,
     required String title,
     required String resi,
@@ -225,27 +225,24 @@ class ExportService {
     required String kotaKabupaten,
     required String kecamatan,
     required DateTime tanggal,
-  }) => pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Text(title, style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 3),
-          pw.Text('Resi: $resi', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('Pengirim: $pengirim', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('No. Telepon: $noTelepon', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('Kota/Kab. Tujuan: $kotaKabupaten', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('Kecamatan Tujuan: $kecamatan', style: const pw.TextStyle(fontSize: 9)),
-          pw.Text('Tanggal: ${_tanggalFmt.format(tanggal)}', style: const pw.TextStyle(fontSize: 9)),
-          pw.SizedBox(height: 8),
-          pw.Divider(thickness: 0.7),
-          pw.SizedBox(height: 8),
-          pw.Wrap(
-            spacing: 8,
-            runSpacing: 10,
-            children: [for (var i = 0; i < photos.length; i++) _photoCard(photos[i], i + 1)],
-          ),
-        ],
-      );
+  }) => [
+        pw.Text(title, style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 3),
+        pw.Text('Resi: $resi', style: const pw.TextStyle(fontSize: 9)),
+        pw.Text('Pengirim: $pengirim', style: const pw.TextStyle(fontSize: 9)),
+        pw.Text('No. Telepon: $noTelepon', style: const pw.TextStyle(fontSize: 9)),
+        pw.Text('Kota/Kab. Tujuan: $kotaKabupaten', style: const pw.TextStyle(fontSize: 9)),
+        pw.Text('Kecamatan Tujuan: $kecamatan', style: const pw.TextStyle(fontSize: 9)),
+        pw.Text('Tanggal: ${_tanggalFmt.format(tanggal)}', style: const pw.TextStyle(fontSize: 9)),
+        pw.SizedBox(height: 8),
+        pw.Divider(thickness: 0.7),
+        pw.SizedBox(height: 8),
+        pw.Wrap(
+          spacing: 8,
+          runSpacing: 10,
+          children: [for (var i = 0; i < photos.length; i++) _photoCard(photos[i], i + 1)],
+        ),
+      ];
 
   Future<({File file, bool hasPhotos})> _buildPdf(Pengiriman p, ReportSettings settings) async {
     final doc = pw.Document();
@@ -318,7 +315,7 @@ class ExportService {
           pw.SizedBox(height: 4), pw.Divider(thickness: 1),
         ]),
         build: (context) => [
-          _photoSection(photos: photos, title: 'DOKUMENTASI FOTO', resi: p.nomorResi, pengirim: p.pengirim, noTelepon: p.noTelepon, kotaKabupaten: p.kotaKabupaten, kecamatan: p.kecamatan, tanggal: p.tanggal),
+          ..._photoSection(photos: photos, title: 'DOKUMENTASI FOTO', resi: p.nomorResi, pengirim: p.pengirim, noTelepon: p.noTelepon, kotaKabupaten: p.kotaKabupaten, kecamatan: p.kecamatan, tanggal: p.tanggal),
           if (loaded.truncated) pw.Padding(
             padding: const pw.EdgeInsets.only(top: 8),
             child: pw.Text('Catatan: hanya $_maxEmbeddedPhotos foto pertama yang disertakan agar ukuran file tetap aman.', style: pw.TextStyle(fontSize: 8, fontStyle: pw.FontStyle.italic, color: const PdfColor.fromInt(0xFF64748B))),
@@ -400,7 +397,7 @@ class ExportService {
           ..._headerLines(settings, 'Rekap Laporan Kubikasi Pengiriman', logo), pw.SizedBox(height: 4), pw.Divider(thickness: 1),
         ]),
         build: (context) => [
-          _photoSection(photos: photos, title: 'DOKUMENTASI FOTO', resi: shipment.nomorResi, pengirim: shipment.pengirim, noTelepon: shipment.noTelepon, kotaKabupaten: shipment.kotaKabupaten, kecamatan: shipment.kecamatan, tanggal: shipment.tanggal),
+          ..._photoSection(photos: photos, title: 'DOKUMENTASI FOTO', resi: shipment.nomorResi, pengirim: shipment.pengirim, noTelepon: shipment.noTelepon, kotaKabupaten: shipment.kotaKabupaten, kecamatan: shipment.kecamatan, tanggal: shipment.tanggal),
         ],
       ));
     }
