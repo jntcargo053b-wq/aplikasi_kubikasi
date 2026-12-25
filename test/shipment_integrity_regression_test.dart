@@ -94,6 +94,8 @@ void main() {
       expect(find.text('2 barang • 2 pcs'), findsOneWidget);
       expect(field('Nama Pengirim'), findsOneWidget);
       await tester.enterText(field('Nama Pengirim'), 'Pengirim Uji');
+      await tester.tap(find.text('Penerima, tanggal & tujuan'));
+      await tester.pumpAndSettle();
       await tester.enterText(field('Nama Penerima (opsional)'), 'Penerima Uji');
       await tester.tap(find.text('Gunakan berat global'));
       await tester.pumpAndSettle();
@@ -113,6 +115,8 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await openForm(tester);
 
+      await tester.tap(find.text('Penerima, tanggal & tujuan'));
+      await tester.pumpAndSettle();
       await tester.enterText(field('No. Telepon'), '089999000111');
       await tester.tap(find.byTooltip('Pilih pelanggan tersimpan'));
       await tester.pumpAndSettle();

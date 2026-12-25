@@ -7,6 +7,7 @@ import '../models/barang_item.dart';
 import '../models/report_settings.dart';
 import '../services/export_service.dart';
 import '../services/storage_service.dart';
+import '../services/shipment_draft.dart';
 import '../services/settings_service.dart';
 import '../services/photo_storage_service.dart';
 import '../widgets/barang_form_sheet.dart';
@@ -151,11 +152,33 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  bool _openingShipment = false;
+
   Future<void> _newShipment() async {
-    final result = await showPengirimanFormSheet(context);
+    if (_openingShipment) return;
+    _openingShipment = true;
+    try {
+      await _enterShipment();
+    } finally {
+      _openingShipment = false;
+    }
+  }
+
+  Future<void> _enterShipment() async {
+    ShipmentDraft? draft;
+    try {
+      draft = await ShipmentDraft.open(_items);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Draf tidak dapat dibuka. Formulir ini tanpa penyimpanan otomatis.'),
+      ));
+    }
+    if (!mounted) return;
+    final result = await showPengirimanFormSheet(context, draft: draft);
     if (result == null || !mounted) return;
     if (_hasDuplicateResi(result)) {
-      await _cleanupNewPhotosOnFailedSave(_items, result);
+      if (draft == null) await _cleanupNewPhotosOnFailedSave(_items, result);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -169,9 +192,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final next = [...previous, result];
     if (await _persistItems(next)) {
       setState(() => _items = next);
+      await draft?.clear();
       await _cleanupAfterSuccessfulSave(previous, next);
     } else {
-      await _cleanupNewPhotosOnFailedSave(previous, result);
+      if (draft == null) await _cleanupNewPhotosOnFailedSave(previous, result);
     }
   }
 

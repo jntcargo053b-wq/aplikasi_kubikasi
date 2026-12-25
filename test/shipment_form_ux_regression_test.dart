@@ -36,7 +36,7 @@ void main() {
   });
 
   testWidgets(
-    'form shipment shows goods before sender and receipt, and saved sender can be selected',
+    'receipt and sender precede goods, and saved sender can be selected',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(900, 1800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -61,12 +61,14 @@ void main() {
 
       final goods = tester.getTopLeft(find.text('Daftar Barang')).dy;
       final sender = tester.getTopLeft(find.text('Nama Pengirim')).dy;
-      final destination = tester.getTopLeft(find.text('Kota/Kab. Tujuan')).dy;
+      expect(find.text('Kota/Kab. Tujuan'), findsNothing);
       final receipt = tester.getTopLeft(find.text('Nomor Resi')).dy;
 
-      expect(goods, lessThan(sender));
-      expect(sender, lessThan(destination));
-      expect(destination, lessThan(receipt));
+      expect(receipt, lessThan(sender));
+      expect(sender, lessThan(goods));
+      await tester.tap(find.text('Penerima, tanggal & tujuan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kota/Kab. Tujuan'), findsOneWidget);
 
       final chooseCustomer = find.byTooltip('Pilih pelanggan tersimpan');
       expect(chooseCustomer, findsOneWidget);

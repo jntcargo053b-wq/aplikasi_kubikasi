@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +8,7 @@ import '../models/barang_item.dart';
 import '../models/pengiriman.dart';
 import '../services/indonesia_region_service.dart';
 import '../services/photo_storage_service.dart';
+import '../services/shipment_draft.dart';
 import '../services/storage_service.dart';
 import '../widgets/barang_form_sheet.dart';
 import 'barcode_scanner_screen.dart';
@@ -16,26 +18,63 @@ Future<Pengiriman?> showPengirimanFormSheet(
   Pengiriman? existing,
   List<BarangItem>? initialBarang,
   Pengiriman? duplicateFrom,
+  ShipmentDraft? draft,
 }) =>
     showModalBottomSheet<Pengiriman>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _PengirimanForm(existing: existing, initialBarang: initialBarang, duplicateFrom: duplicateFrom),
+      builder: (_) => _PengirimanForm(draft: draft, existing: existing, initialBarang: initialBarang, duplicateFrom: duplicateFrom),
     );
 
 class _PengirimanForm extends StatefulWidget {
   final Pengiriman? existing;
   final List<BarangItem>? initialBarang;
   final Pengiriman? duplicateFrom;
-  const _PengirimanForm({this.existing, this.initialBarang, this.duplicateFrom});
+  final ShipmentDraft? draft;
+  const _PengirimanForm({this.draft, this.existing, this.initialBarang, this.duplicateFrom});
 
   @override
   State<_PengirimanForm> createState() => _PengirimanFormState();
 }
 
-class _PengirimanFormState extends State<_PengirimanForm> {
+class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObserver {
+  Timer? _draftTimer;
+  bool _draftFailed = false;
+  bool _discarded = false;
+  bool _keepingDraft = false;
+  (int, BarangItem)? _removed;
+  Pengiriman? get _source => widget.existing ?? widget.duplicateFrom ?? widget.draft?.initial;
+
+  void _draftChanged() {
+    if (widget.draft == null || _saved || _discarded) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 350), _writeDraft);
+  }
+
+  Future<bool> _writeDraft() async {
+    _draftTimer?.cancel();
+    final draft = widget.draft;
+    if (draft == null || _discarded || _saved) return false;
+    var ok = false;
+    try {
+      ok = await draft.write(_shipment(), _beratGlobalController.text);
+    } catch (_) {
+      ok = false;
+    }
+    final failed = !ok;
+    if (mounted && !_saved && _draftFailed != failed) {
+      setState(() => _draftFailed = failed);
+    }
+    return ok;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive && _hasChanges) _writeDraft();
+  }
+
   late final TextEditingController _pengirim;
   late final TextEditingController _namaPenerima;
   late final TextEditingController _beratGlobalController;
@@ -76,7 +115,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
   @override
   void initState() {
     super.initState();
-    final e = widget.existing ?? widget.duplicateFrom;
+    final e = _source;
     _pengirim = TextEditingController(text: e?.pengirim ?? '');
     _namaPenerima = TextEditingController(text: e?.namaPenerima ?? '');
     _beratGlobalController = TextEditingController(
@@ -96,6 +135,17 @@ class _PengirimanFormState extends State<_PengirimanForm> {
         .whereType<String>()
         .where((p) => p.isNotEmpty)
         .toSet();
+    if (widget.draft != null) {
+      WidgetsBinding.instance.addObserver(this);
+      if (widget.draft!.initial != null) {
+        _useGlobalWeight = e!.beratGlobal != null;
+        _beratGlobalController.text = widget.draft!.weightText;
+        _sessionPhotoPaths.addAll(_originalPhotoPaths);
+      }
+      for (final field in [_pengirim, _namaPenerima, _noTelepon, _resi, _beratGlobalController]) {
+        field.addListener(_draftChanged);
+      }
+    }
     _loadWilayah();
     _loadSavedSenders();
   }
@@ -152,11 +202,25 @@ class _PengirimanFormState extends State<_PengirimanForm> {
         content: const Text('Isian pengiriman yang belum disimpan akan hilang.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Tetap di sini')),
+          if (widget.draft != null)
+            TextButton(onPressed: () async {
+              if (await _writeDraft() && dialogContext.mounted) {
+                _keepingDraft = true;
+                Navigator.pop(dialogContext, true);
+              } else if (dialogContext.mounted) {
+                Navigator.pop(dialogContext, false);
+              }
+            }, child: const Text('Simpan draf')),
           FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Buang')),
         ],
       ),
     );
-    if (discard == true && mounted) Navigator.pop(context);
+    if (discard == true && mounted) {
+      _draftTimer?.cancel();
+      _discarded = !_keepingDraft;
+      if (_discarded) await widget.draft?.clear();
+      if (mounted) Navigator.pop(context);
+    }
   }
 
   void _validateResi(String value) {
@@ -271,6 +335,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
       }
       setState(() {
         _selectedKecamatan = selectedKec;
+        _draftChanged();
         if (selectedKec != null) _kecamatanError = null;
       });
     }
@@ -359,6 +424,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
         setState(() {
           _barang.add(item);
           _barangError = null;
+          _draftChanged();
         });
       }
     } finally {
@@ -371,7 +437,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
       final data = await IndonesiaRegionService.loadAllKabupatenKota();
       if (!mounted) return;
       IndonesiaRegion? selected;
-      final source = widget.existing ?? widget.duplicateFrom;
+      final source = _source;
       if (source?.kotaKabupaten.isNotEmpty == true) {
         final target = source!.kotaKabupaten.trim().toLowerCase();
         for (final item in data) {
@@ -408,7 +474,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
       final data = await IndonesiaRegionService.loadKecamatan(kota.code);
       if (!mounted) return;
       IndonesiaRegion? selected;
-      final source = widget.existing ?? widget.duplicateFrom;
+      final source = _source;
       if (source?.kecamatan.isNotEmpty == true) {
         final target = source!.kecamatan.trim().toLowerCase();
         for (final item in data) {
@@ -571,6 +637,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
       _kotaError = null;
       _kecamatanError = null;
     });
+    _draftChanged();
     await _loadKecamatan(value);
     if (!mounted || _kecamatan.isEmpty || _busy) return;
     await _selectKecamatan();
@@ -587,6 +654,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
     if (value != null && mounted) {
       setState(() {
         _selectedKecamatan = value;
+        _draftChanged();
         _kecamatanError = null;
       });
     }
@@ -598,6 +666,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
     try {
       final item = await showBarangFormSheet(
         context,
+        previous: _barang.lastOrNull,
         initialName: 'Barang ${_barang.length + 1}',
         showWeightField: !_useGlobalWeight,
         onSaveAndAddAnother: (item) async {
@@ -606,6 +675,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
           setState(() {
             _barang.add(item);
             _barangError = null;
+            _draftChanged();
           });
         },
       );
@@ -617,6 +687,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
         setState(() {
           _barang.add(item);
           _barangError = null;
+          _draftChanged();
         });
       }
     } finally {
@@ -649,6 +720,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
         setState(() {
           _barang[index] = item;
           _barangError = null;
+          _draftChanged();
         });
       }
     } finally {
@@ -656,20 +728,20 @@ class _PengirimanFormState extends State<_PengirimanForm> {
     }
   }
 
-  Future<void> _removeItem(int index) async {
+  void _removeItem(int index) {
     if (_busy || index < 0 || index >= _barang.length) return;
-    final removed = _barang[index];
-    setState(() => _busy = true);
-    try {
-      setState(() => _barang.removeAt(index));
-      final path = removed.photoPath;
-      if (path != null && _sessionPhotoPaths.contains(path)) {
-        _sessionPhotoPaths.remove(path);
-        await PhotoStorageService.delete(path);
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    setState(() => _removed = (index, _barang.removeAt(index)));
+    _draftChanged();
+  }
+
+  void _undoRemove() {
+    final removed = _removed!;
+    setState(() {
+      _barang.insert(removed.$1, removed.$2);
+      _removed = null;
+      _barangError = null;
+    });
+    _draftChanged();
   }
 
   Future<void> _scanResi() async {
@@ -739,11 +811,18 @@ class _PengirimanFormState extends State<_PengirimanForm> {
       return;
     }
 
-    final result = Pengiriman(
-      id: widget.existing?.id ?? const Uuid().v4(),
+    final result = _shipment();
+    _draftTimer?.cancel();
+    if (widget.draft != null) unawaited(_writeDraft());
+    _saved = true;
+    Navigator.pop(context, result);
+  }
+
+  Pengiriman _shipment() => Pengiriman(
+      id: widget.existing?.id ?? widget.draft?.id ?? const Uuid().v4(),
       pengirim: _pengirim.text.trim(),
       namaPenerima: _namaPenerima.text.trim(),
-      beratGlobal: _useGlobalWeight ? (_globalWeight ?? 0) : null,
+      beratGlobal: _useGlobalWeight ? (_globalWeight?.isFinite == true ? _globalWeight : 0) : null,
       noTelepon: _noTelepon.text.trim(),
       tanggal: _tanggal,
       nomorResi: _resi.text.trim(),
@@ -751,19 +830,25 @@ class _PengirimanFormState extends State<_PengirimanForm> {
       kecamatan: _selectedKecamatan?.name ?? '',
       barang: _barang.map((x) => x.copyWith()).toList(),
     );
-    _saved = true;
-    Navigator.pop(context, result);
-  }
-
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    if (!_saved && !_keepingDraft && !_discarded && widget.draft != null) {
+      if (_hasChanges) {
+        _keepingDraft = true;
+        unawaited(_writeDraft());
+      } else {
+        unawaited(widget.draft!.clear());
+      }
+    }
+    WidgetsBinding.instance.removeObserver(this);
     final currentPhotoPaths = _barang
         .map((b) => b.photoPath)
         .whereType<String>()
         .map((p) => p.trim())
         .where((p) => p.isNotEmpty)
         .toSet();
-    final cleanupPaths = _saved
+    final cleanupPaths = _saved || _keepingDraft
         ? _sessionPhotoPaths.difference(currentPhotoPaths)
         : _sessionPhotoPaths;
     if (cleanupPaths.isNotEmpty) {
@@ -816,11 +901,11 @@ class _PengirimanFormState extends State<_PengirimanForm> {
         onTap: _busy ? null : () => _editItem(i),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
-          vertical: 4,
+          vertical: 0,
         ),
         leading: b.photoPath == null
-            ? const CircleAvatar(
-                child: Icon(Icons.inventory_2_outlined),
+            ? const Tooltip(message: 'Belum ada foto', child: CircleAvatar(
+                child: Icon(Icons.no_photography_outlined)),
               )
             : GestureDetector(
                 onTap: () => showPhotoPreview(context, b.photoPath!),
@@ -877,7 +962,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
   @override  Widget build(BuildContext context) {
     final bottom = MediaQuery.of(context).viewInsets.bottom;
     return PopScope(
-      canPop: !_busy && !_hasChanges,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) { if (!didPop && !_busy) _confirmDiscard(); },
       child: Material(
       color: Colors.white,
@@ -932,94 +1017,32 @@ class _PengirimanFormState extends State<_PengirimanForm> {
                 ),
                 const SizedBox(height: 12),
               ],
+              if (_draftFailed)
+                const Text('Draf gagal disimpan. Periksa ruang penyimpanan.', style: TextStyle(color: Colors.red))
+              else if (widget.draft?.initial != null)
+                const Text('Melanjutkan draf pengiriman', style: TextStyle(fontWeight: FontWeight.bold)),
               KeyedSubtree(
-                key: _barangKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        const Text(
-                          'Daftar Barang',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        if (_savedBarangTemplates.isNotEmpty)
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : _quickAddBarang,
-                            icon: const Icon(Icons.history, size: 18),
-                            label: const Text(
-                              'Barang Lama',
-                              maxLines: 1,
-                              softWrap: false,
-                            ),
-                          ),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _addItem,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text(
-                            'Tambah Barang',
-                            maxLines: 1,
-                            softWrap: false,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (_barangError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          _barangError!,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.red,
-                          ),
-                        ),
-                      ),
-                    if (_barang.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 20),
-                        child: Center(child: Text('Belum ada barang.')),
-                      ),
-                    for (var i = 0; i < _barang.length; i++)
-                      _buildBarangCard(i),
-                  ],
+                key: _resiKey,
+                child: TextField(
+                controller: _resi,
+                focusNode: _resiFocus,
+                textInputAction: TextInputAction.next,
+                onChanged: _validateResi,
+                decoration: InputDecoration(
+                  labelText: 'Nomor Resi',
+                  hintText: 'Opsional, bisa diisi nanti',
+                  errorText: _resiError,
+                  suffixIcon: IconButton(
+                    tooltip: 'Scan Resi',
+                    onPressed: _busy ? null : _scanResi,
+                    icon: const Icon(Icons.qr_code_scanner_outlined),
+                  ),
                 ),
+                scrollPadding: const EdgeInsets.only(bottom: 180),
               ),
-              Card(
-                margin: const EdgeInsets.only(top: 4, bottom: 12),
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: const Text('Gunakan berat global'),
-                      subtitle: const Text('Satu nilai berat untuk seluruh pengiriman, bukan per barang.'),
-                      value: _useGlobalWeight,
-                      onChanged: _busy ? null : (value) => setState(() => _useGlobalWeight = value),
-                    ),
-                    if (_useGlobalWeight)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        child: TextField(
-                          controller: _beratGlobalController,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Berat total pengiriman',
-                            hintText: 'Masukkan berat keseluruhan',
-                            suffixText: 'kg',
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
               ),
+
+              const SizedBox(height: 12),
               if (widget.existing == null && widget.duplicateFrom == null && _savedShipments.isNotEmpty) ...[
                 Align(
                   alignment: Alignment.centerLeft,
@@ -1145,6 +1168,12 @@ class _PengirimanFormState extends State<_PengirimanForm> {
               ),
               ),
               const SizedBox(height: 12),
+              ExpansionTile(
+                title: const Text('Penerima, tanggal & tujuan'),
+                tilePadding: EdgeInsets.zero,
+                initiallyExpanded: _source != null,
+                maintainState: true,
+                children: [
               TextField(
                 controller: _namaPenerima,
                 textInputAction: TextInputAction.next,
@@ -1176,6 +1205,7 @@ class _PengirimanFormState extends State<_PengirimanForm> {
                   );
                   if (picked != null && mounted) {
                     setState(() => _tanggal = picked);
+                    _draftChanged();
                   }
                 },
                 child: InputDecorator(
@@ -1267,28 +1297,101 @@ class _PengirimanFormState extends State<_PengirimanForm> {
               const SizedBox(height: 12),
               const SizedBox(height: 18),
 
-              KeyedSubtree(
-                key: _resiKey,
-                child: TextField(
-                controller: _resi,
-                focusNode: _resiFocus,
-                textInputAction: TextInputAction.next,
-                onChanged: _validateResi,
-                decoration: InputDecoration(
-                  labelText: 'Nomor Resi',
-                  hintText: 'Opsional, bisa diisi nanti',
-                  errorText: _resiError,
-                  suffixIcon: IconButton(
-                    tooltip: 'Scan Resi',
-                    onPressed: _busy ? null : _scanResi,
-                    icon: const Icon(Icons.qr_code_scanner_outlined),
-                  ),
+                ],
+              ),
+              Card(
+                margin: const EdgeInsets.only(top: 4, bottom: 12),
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                      title: const Text('Gunakan berat global'),
+                      subtitle: const Text('Satu nilai berat untuk seluruh pengiriman, bukan per barang.'),
+                      value: _useGlobalWeight,
+                      onChanged: _busy ? null : (value) => setState(() { _useGlobalWeight = value; _draftChanged(); }),
+                    ),
+                    if (_useGlobalWeight)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        child: TextField(
+                          controller: _beratGlobalController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Berat total pengiriman',
+                            hintText: 'Masukkan berat keseluruhan',
+                            suffixText: 'kg',
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                scrollPadding: const EdgeInsets.only(bottom: 180),
               ),
+              KeyedSubtree(
+                key: _barangKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Daftar Barang',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (_savedBarangTemplates.isNotEmpty)
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _quickAddBarang,
+                            icon: const Icon(Icons.history, size: 18),
+                            label: const Text(
+                              'Barang Lama',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _addItem,
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text(
+                            'Tambah Barang',
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_removed != null)
+                      Row(children: [
+                        Expanded(child: Text('${_removed!.$2.nama} dihapus', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        TextButton(onPressed: _busy ? null : _undoRemove, child: const Text('Urungkan')),
+                      ]),
+                    if (_barangError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          _barangError!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.red,
+                          ),
+                        ),
+                      ),
+                    if (_barang.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(child: Text('Belum ada barang.')),
+                      ),
+                    for (var i = 0; i < _barang.length; i++)
+                      _buildBarangCard(i),
+                  ],
+                ),
               ),
-
-              const SizedBox(height: 12),
             ],
           ),
         ),
