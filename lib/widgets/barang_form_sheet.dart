@@ -15,6 +15,7 @@ Future<BarangItem?> showBarangFormSheet(
   BarangItem? existing,
   String? initialName,
   BarangItem? previous,
+  bool openCamera = false,
   bool focusQuantity = false,
   bool showWeightField = true,
   FutureOr<void> Function(BarangItem item)? onSaveAndAddAnother,
@@ -28,6 +29,7 @@ Future<BarangItem?> showBarangFormSheet(
       existing: existing,
       initialName: initialName,
       previous: previous,
+      openCamera: openCamera,
       focusQuantity: focusQuantity,
       showWeightField: showWeightField,
       onSaveAndAddAnother: onSaveAndAddAnother,
@@ -39,6 +41,7 @@ class _BarangForm extends StatefulWidget {
   final BarangItem? existing;
   final String? initialName;
   final BarangItem? previous;
+  final bool openCamera;
   final bool focusQuantity;
   final bool showWeightField;
   final FutureOr<void> Function(BarangItem item)? onSaveAndAddAnother;
@@ -46,6 +49,7 @@ class _BarangForm extends StatefulWidget {
     this.existing,
     this.initialName,
     this.previous,
+    this.openCamera = false,
     this.focusQuantity = false,
     this.showWeightField = true,
     this.onSaveAndAddAnother,
@@ -96,7 +100,11 @@ class _BarangFormState extends State<_BarangForm> {
     _jumlahFocus.addListener(() {
       if (_jumlahFocus.hasFocus) _selectAll(_jumlah);
     });
-    if (widget.focusQuantity) {
+    if (widget.openCamera) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _pickPhoto(ImageSource.camera);
+      });
+    } else if (widget.focusQuantity) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _jumlahFocus.requestFocus();
@@ -246,6 +254,12 @@ class _BarangFormState extends State<_BarangForm> {
             : 'Gagal mengambil foto (${e.code}).',
         showSettingsAction: isPermissionError,
       );
+    } on FileSystemException {
+      if (mounted) {
+        _showPickerMessage(
+          'Foto gagal disimpan. Periksa ruang penyimpanan lalu coba lagi.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -344,7 +358,7 @@ class _BarangFormState extends State<_BarangForm> {
           : 'Barang ${int.parse(defaultNameMatch.group(1)!) + 1}';
       setState(() {
         _previous = item;
-        _nama.clear();
+        _nama.text = _defaultName!;
         _jumlah.text = '1';
         _berat.clear();
         _p.clear();
@@ -516,6 +530,9 @@ class _BarangFormState extends State<_BarangForm> {
                           const SizedBox(height: 12),
                           TextFormField(
                             controller: _nama,
+                            onTap: () {
+                              if (_nama.text == _defaultName) _selectAll(_nama);
+                            },
                             textInputAction: TextInputAction.done,
                             decoration: const InputDecoration(
                               labelText: 'Nama Barang (opsional)',
@@ -680,7 +697,12 @@ class _BarangFormState extends State<_BarangForm> {
     focusNode: focus,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
     textInputAction: TextInputAction.next,
-    decoration: InputDecoration(labelText: label, suffixText: 'cm'),
+    decoration: InputDecoration(
+      labelText: label,
+      suffixText: 'cm',
+      contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 15),
+      errorMaxLines: 3,
+    ),
     scrollPadding: const EdgeInsets.only(bottom: 24),
     onFieldSubmitted: (_) => next.requestFocus(),
     validator: (v) {

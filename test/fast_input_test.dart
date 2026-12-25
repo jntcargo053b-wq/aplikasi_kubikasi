@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volume_calculator/models/barang_item.dart';
+import 'package:volume_calculator/app_theme.dart';
 import 'package:volume_calculator/screens/pengiriman_form_sheet.dart';
 import 'package:volume_calculator/services/shipment_draft.dart';
 import 'package:volume_calculator/widgets/barang_form_sheet.dart';
@@ -16,6 +17,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildAppTheme(),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -114,11 +116,63 @@ void main() {
     await tester.tap(find.text('Simpan draf'));
     await tester.pumpAndSettle();
     final restored = await ShipmentDraft.open([]);
-    await open(tester, (context) => showPengirimanFormSheet(context, draft: restored));
+    await open(
+      tester,
+      (context) => showPengirimanFormSheet(context, draft: restored),
+    );
     expect(find.text('Melanjutkan draf pengiriman'), findsOneWidget);
     expect(find.text('Barang 1'), findsOneWidget);
     expect(restored.initial!.pengirim, 'Gudang A');
     expect(restored.initial!.barang.single.tinggi, 15);
     expect((await ShipmentDraft.open([restored.initial!])).initial, isNull);
   });
+
+  testWidgets(
+    'Photo filter keeps original indices and actions visible on a small screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final goods = List.generate(
+        15,
+        (i) => BarangItem(
+          id: 'id$i',
+          nama: 'Paket $i',
+          panjang: 60,
+          lebar: 40,
+          tinggi: 35,
+          jumlah: 2,
+          photoPath: i == 12 ? null : 'example-$i.jpg',
+        ),
+      );
+      await open(
+        tester,
+        (context) => showPengirimanFormSheet(context, initialBarang: goods),
+      );
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.text('Tambah Barang')).dy,
+        lessThan(360),
+      );
+      expect(find.text('15 barang • 30 pcs'), findsOneWidget);
+      await tester.tap(find.text('1 tanpa foto'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paket 0'), findsNothing);
+      expect(find.byTooltip('Ambil foto Paket 12'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Hapus Barang'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Hapus Barang'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paket 12 dihapus'), findsOneWidget);
+      expect(find.text('14 barang • 28 pcs'), findsOneWidget);
+      await tester.tap(find.text('Urungkan'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 tanpa foto'), findsOneWidget);
+      await tester.tap(find.text('Tambah Barang'));
+      await tester.pumpAndSettle();
+      expect(find.text('Salin ukuran terakhir'), findsOneWidget);
+    },
+  );
 }

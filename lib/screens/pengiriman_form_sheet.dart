@@ -45,6 +45,21 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
   bool _discarded = false;
   bool _keepingDraft = false;
   (int, BarangItem)? _removed;
+  bool _missingOnly = false;
+
+  bool _needsPhoto(BarangItem item) => item.photoPath?.trim().isNotEmpty != true;
+
+  void _toggleMissing() {
+    FocusScope.of(context).unfocus();
+    setState(() => _missingOnly = !_missingOnly);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _barangKey.currentContext;
+      if (mounted && target != null) {
+        Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 240));
+      }
+    });
+  }
+
   Pengiriman? get _source => widget.existing ?? widget.duplicateFrom ?? widget.draft?.initial;
 
   void _draftChanged() {
@@ -119,7 +134,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
     _pengirim = TextEditingController(text: e?.pengirim ?? '');
     _namaPenerima = TextEditingController(text: e?.namaPenerima ?? '');
     _beratGlobalController = TextEditingController(
-      text: e?.beratGlobal == null ? '' : _formatWeight(e!.beratGlobal!),
+      text: e?.beratGlobal == null ? '' : _formatNumber(e!.beratGlobal!),
     );
     _useGlobalWeight = e?.beratGlobal != null ||
         (widget.existing == null && widget.initialBarang == null);
@@ -151,7 +166,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
   }
 
   String _date(DateTime d) => DateFormat('dd/MM/yyyy').format(d);
-  String _formatWeight(double value) => value == value.roundToDouble() ? value.toInt().toString() : value.toString();
+  String _formatNumber(double value) => value == value.roundToDouble() ? value.toInt().toString() : value.toString();
   double? get _globalWeight => _beratGlobalController.text.trim().isEmpty
       ? null
       : double.tryParse(_beratGlobalController.text.trim().replaceAll(',', '.'));
@@ -180,7 +195,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
           _pengirim.text.trim() != widget.existing!.pengirim.trim() ||
           _namaPenerima.text.trim() != widget.existing!.namaPenerima.trim() ||
           _useGlobalWeight != (widget.existing!.beratGlobal != null) ||
-          _beratGlobalController.text.trim() != (widget.existing!.beratGlobal == null ? '' : _formatWeight(widget.existing!.beratGlobal!)) ||
+          _beratGlobalController.text.trim() != (widget.existing!.beratGlobal == null ? '' : _formatNumber(widget.existing!.beratGlobal!)) ||
           _noTelepon.text.trim() != widget.existing!.noTelepon.trim() ||
           _tanggal.year != widget.existing!.tanggal.year ||
           _tanggal.month != widget.existing!.tanggal.month ||
@@ -308,7 +323,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
       _pengirim.text = last.pengirim;
       _noTelepon.text = last.noTelepon;
       _namaPenerima.text = last.namaPenerima;
-      _beratGlobalController.text = last.beratGlobal == null ? '' : _formatWeight(last.beratGlobal!);
+      _beratGlobalController.text = last.beratGlobal == null ? '' : _formatNumber(last.beratGlobal!);
       _useGlobalWeight = last.beratGlobal != null;
       if (last.pengirim.trim().isNotEmpty) _pengirimError = null;
     });
@@ -662,7 +677,11 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
 
   Future<void> _addItem() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _missingOnly = false;
+    });
     try {
       final item = await showBarangFormSheet(
         context,
@@ -695,7 +714,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
     }
   }
 
-  Future<void> _editItem(int index) async {
+  Future<void> _editItem(int index, {bool camera = false}) async {
     if (_busy || index < 0 || index >= _barang.length) return;
     final before = _barang[index];
     final beforePhoto = before.photoPath;
@@ -704,6 +723,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
       final item = await showBarangFormSheet(
         context,
         existing: before,
+        openCamera: camera,
         showWeightField: !_useGlobalWeight,
       );
       if (item != null && mounted) {
@@ -719,6 +739,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
         }
         setState(() {
           _barang[index] = item;
+          if (!_barang.any(_needsPhoto)) _missingOnly = false;
           _barangError = null;
           _draftChanged();
         });
@@ -730,7 +751,10 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
 
   void _removeItem(int index) {
     if (_busy || index < 0 || index >= _barang.length) return;
-    setState(() => _removed = (index, _barang.removeAt(index)));
+    setState(() {
+      _removed = (index, _barang.removeAt(index));
+      if (!_barang.any(_needsPhoto)) _missingOnly = false;
+    });
     _draftChanged();
   }
 
@@ -903,9 +927,11 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
           horizontal: 12,
           vertical: 0,
         ),
-        leading: b.photoPath == null
-            ? const Tooltip(message: 'Belum ada foto', child: CircleAvatar(
-                child: Icon(Icons.no_photography_outlined)),
+        leading: _needsPhoto(b)
+            ? IconButton.filledTonal(
+                tooltip: 'Ambil foto ${b.nama}',
+                onPressed: _busy ? null : () => _editItem(i, camera: true),
+                icon: const Icon(Icons.add_a_photo_outlined),
               )
             : GestureDetector(
                 onTap: () => showPhotoPreview(context, b.photoPath!),
@@ -946,7 +972,7 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(
-            '${b.jumlah} pcs • ${b.panjang} × ${b.lebar} × ${b.tinggi} cm\n${b.kubikasi.toStringAsFixed(3)} m³${_useGlobalWeight ? '' : ' • ${b.totalBerat.toStringAsFixed(2)} kg'}',
+            '${b.jumlah} pcs • ${_formatNumber(b.panjang)} × ${_formatNumber(b.lebar)} × ${_formatNumber(b.tinggi)} cm\n${b.kubikasi.toStringAsFixed(3)} m³${_useGlobalWeight ? '' : ' • ${b.totalBerat.toStringAsFixed(2)} kg'}',
           ),
         ),
         isThreeLine: true,
@@ -959,7 +985,8 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
     );
   }
 
-  @override  Widget build(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final bottom = MediaQuery.of(context).viewInsets.bottom;
     return PopScope(
       canPop: false,
@@ -970,11 +997,13 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
       clipBehavior: Clip.antiAlias,
       child: SafeArea(
         top: false,
-        child: Stack(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottom),
+          child: Column(
           children: [
-            SingleChildScrollView(
+            Expanded(child: SingleChildScrollView(
               controller: _formScrollController,
-              padding: EdgeInsets.fromLTRB(20, 14, 20, 112 + bottom),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
               child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1354,23 +1383,14 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
                               softWrap: false,
                             ),
                           ),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _addItem,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text(
-                            'Tambah Barang',
-                            maxLines: 1,
-                            softWrap: false,
+                        if (_missingOnly)
+                          ActionChip(
+                            label: const Text('Tampilkan semua'),
+                            onPressed: _busy ? null : _toggleMissing,
                           ),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
-                    if (_removed != null)
-                      Row(children: [
-                        Expanded(child: Text('${_removed!.$2.nama} dihapus', maxLines: 1, overflow: TextOverflow.ellipsis)),
-                        TextButton(onPressed: _busy ? null : _undoRemove, child: const Text('Urungkan')),
-                      ]),
                     if (_barangError != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -1388,72 +1408,82 @@ class _PengirimanFormState extends State<_PengirimanForm> with WidgetsBindingObs
                         child: Center(child: Text('Belum ada barang.')),
                       ),
                     for (var i = 0; i < _barang.length; i++)
-                      _buildBarangCard(i),
+                      if (!_missingOnly || _needsPhoto(_barang[i])) _buildBarangCard(i),
                   ],
                 ),
               ),
             ],
           ),
         ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: bottom,
-              child: Material(
-                elevation: 10,
-                color: Colors.white,
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '${_barang.length} barang • ${_barang.fold<int>(0, (sum, item) => sum + item.jumlah)} pcs',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.muted,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '${_barang.fold<double>(0, (sum, item) => sum + item.kubikasi).toStringAsFixed(3)} m³ • ${(_useGlobalWeight ? (_globalWeight ?? 0) : _barang.fold<double>(0, (sum, item) => sum + item.totalBerat)).toStringAsFixed(2)} kg',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        FilledButton(
-                          onPressed: _busy ? null : _save,
-                          child: Text(                            widget.existing == null
-                                ? 'Simpan Pengiriman'
-                                : 'Simpan Perubahan',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             ),
+            _shipmentActions(),
           ],
         ),
-      ),
+      )),
     ),
+    );
+  }
+
+  Widget _shipmentActions() {
+    final missing = _barang.where(_needsPhoto).length;
+    final pcs = _barang.fold<int>(0, (sum, item) => sum + item.jumlah);
+    final volume = _barang.fold<double>(0, (sum, item) => sum + item.kubikasi);
+    final weight = _useGlobalWeight
+        ? (_globalWeight ?? 0)
+        : _barang.fold<double>(0, (sum, item) => sum + item.totalBerat);
+    return Material(
+      elevation: 8,
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_removed != null)
+            Row(children: [
+              Expanded(child: Text('${_removed!.$2.nama} dihapus', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              TextButton(onPressed: _busy ? null : _undoRemove, child: const Text('Urungkan')),
+            ]),
+          if (_barang.isNotEmpty)
+            Row(children: [
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${_barang.length} barang • $pcs pcs',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  Text('${volume.toStringAsFixed(3)} m³ • ${weight.toStringAsFixed(2)} kg',
+                    style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                ],
+              )),
+              if (missing > 0)
+                TextButton.icon(
+                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)),
+                  onPressed: _busy ? null : _toggleMissing,
+                  icon: Icon(_missingOnly ? Icons.list : Icons.no_photography_outlined, size: 17),
+                  label: Text(_missingOnly ? 'Semua barang' : '$missing tanpa foto',
+                    style: const TextStyle(fontSize: 12)),
+                )
+              else
+                const Padding(padding: EdgeInsets.symmetric(vertical: 14),
+                  child: Text('Foto lengkap', style: TextStyle(color: Color(0xFF047857), fontSize: 12))),
+            ])
+          else
+            const SizedBox(height: 10),
+          Row(children: [
+            Expanded(flex: 5, child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
+              onPressed: _busy ? null : _addItem,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Tambah Barang', textAlign: TextAlign.center),
+            )),
+            const SizedBox(width: 8),
+            Expanded(flex: 6, child: FilledButton(
+              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)),
+              onPressed: _busy ? null : _save,
+              child: Text(widget.existing == null ? 'Simpan Pengiriman' : 'Simpan Perubahan',
+                textAlign: TextAlign.center),
+            )),
+          ]),
+        ]),
+      ),
     );
   }
 }
